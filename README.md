@@ -5,22 +5,45 @@ against an enrolled reference photo and returns a verification decision.
 
 ---
 
+## Requirements
+
+- Python 3.10 to 3.12 (the pinned `numpy` and `onnxruntime` versions do not support 3.13)
+- A C++ compiler, because `insightface` is installed from source
+  (on Windows: Microsoft C++ Build Tools)
+- Internet access on first start, to download the InsightFace model pack
+
+---
+
 ## Setup
 
 ```bash
 python -m venv .venv
+
+# macOS / Linux
 source .venv/bin/activate
+
+# Windows
+.venv\Scripts\activate
+
 pip install -r requirements.txt
-cp .env.example .env
 ```
+
+Settings are read from the `.config` file in the project root. The defaults
+work as they are; see [Configuration](#configuration) to change them.
 
 ---
 
 ## Running
 
+Start the service from the project root, so that `.config` and the photo
+directory are found:
+
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
+
+On first start, InsightFace downloads the model pack (a few hundred MB) to
+`~/.insightface/models`. Later starts load it from there.
 
 Interactive API docs available at: `http://localhost:8000/docs`
 
@@ -34,9 +57,22 @@ Interactive API docs available at: `http://localhost:8000/docs`
 | POST | `/api/v1/verify` | Verify a student against their reference photo |
 | GET | `/health` | Service health check |
 
+Both POST endpoints take a multipart form with two fields:
+
+| Field | Description |
+|-------|-------------|
+| `student_id` | University identification number of the student |
+| `image` | JPEG or PNG image, up to 5 MB, showing exactly one face |
+
+The image must be sent with the content type `image/jpeg` or `image/png`.
+`curl` sets this from the file extension.
+
 ---
 
 ## Enroll
+
+Stores the student's reference photo after checking that it shows exactly one
+face. If the student already has a reference photo, it is replaced.
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/enroll \
@@ -57,6 +93,10 @@ Response:
 
 ## Verify
 
+Compares the snapshot with the student's reference photo. `score` is the
+cosine similarity of the two faces, from 0.0 to 1.0. `verified` is `true`
+when the score is at or above `SIMILARITY_THRESHOLD`.
+
 ```bash
 curl -X POST http://localhost:8000/api/v1/verify \
   -F "student_id=STU-2024-00123" \
@@ -69,6 +109,25 @@ Response:
   "verified": true,
   "score": 0.7842,
   "student_id": "STU-2024-00123"
+}
+```
+
+The flow of a verify request is shown in [docs/Logic flow.png](docs/Logic%20flow.png).
+
+---
+
+## Health
+
+```bash
+curl http://localhost:8000/health
+```
+
+Response:
+```json
+{
+  "status": "ok",
+  "model": "buffalo_l",
+  "threshold": 0.6
 }
 ```
 
@@ -85,23 +144,77 @@ All errors follow a uniform schema:
 }
 ```
 
-| Status | Error Code | Cause |
-|--------|-----------|-------|
-| 400 | `INVALID_IMAGE` | Unsupported format or corrupt file |
-| 404 | `STUDENT_NOT_FOUND` | No reference photo for given student_id |
-| 422 | `NO_FACE_DETECTED` | Face detection failed on snapshot |
-| 422 | `MULTIPLE_FACES_DETECTED` | More than one face found in image |
-| 500 | `INTERNAL_SERVER_ERROR` | Unexpected server-side failure |
+| Status | Error Code | Endpoint | Cause |
+|--------|-----------|----------|-------|
+| 400 | `INVALID_REQUEST` | Both | A form field is missing or invalid, e.g. `body.image: Field required` |
+| 400 | `INVALID_IMAGE` | Both | File type is not JPEG or PNG, file is larger than 5 MB, or the file cannot be decoded as an image |
+| 404 | `STUDENT_NOT_FOUND` | Verify | No reference photo for the given `student_id` |
+| 422 | `NO_FACE_DETECTED` | Both | No face found in the uploaded image |
+| 422 | `MULTIPLE_FACES_DETECTED` | Both | More than one face found in the uploaded image |
+| 422 | `INVALID_REFERENCE_IMAGE` | Verify | The stored reference photo cannot be decoded |
+| 422 | `NO_FACE_IN_REFERENCE` | Verify | No face found in the stored reference photo |
+| 422 | `MULTIPLE_FACES_IN_REFERENCE` | Verify | More than one face found in the stored reference photo |
+| 500 | `INTERNAL_SERVER_ERROR` | Any | Unexpected server-side failure |
+
+Other HTTP errors use the same schema, with the status name as the error code,
+e.g. `NOT_FOUND` for an unknown path or `METHOD_NOT_ALLOWED` for a wrong method.
+
+The three reference photo errors point to bad stored data, not a bad request.
+Re-enroll the student to fix them.
 
 ---
 
 ## Configuration
 
-All values are set via `.env`. See `.env.example` for full reference.
+Settings are read from `.config` in the project root. Environment variables with
+the same names take priority over the file.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `INSIGHTFACE_MODEL` | `buffalo_l` | Model pack for detection and embedding |
+| `INSIGHTFACE_MODEL` | `buffalo_l` | Model pack for detection and embedding: `buffalo_l` (most accurate), `buffalo_m`, `buffalo_s` (faster, less accurate) |
+| `DET_SIZE` | `[640, 640]` | Face detection input size. Larger values detect smaller faces but are slower |
 | `SIMILARITY_THRESHOLD` | `0.60` | Minimum score to return `verified: true` |
-| `PHOTO_DIR` | `storage/student_photos` | Reference photo directory |
-| `DET_SIZE` | `(640, 640)` | Face detection input resolution |
+| `PHOTO_DIR` | `storage/student_photos` | Reference photo directory, relative to the directory the service is started from |
+| `API_V1_PREFIX` | `/api/v1` | Route prefix for the API endpoints |
+| `PROJECT_NAME` | `Face Verification Service` | Service name shown in the API docs and logs |
+
+Only these keys may appear in `.config`. Any other key stops the service from
+starting.
+
+`SIMILARITY_THRESHOLD` should be tuned on real data: compare scores for pairs
+of photos of the same student and of different students, and choose a value
+that separates them.
+
+---
+
+## Storage
+
+Each enrolled student has one reference photo in `PHOTO_DIR`, named
+`<student_id>.jpg` or `<student_id>.png`. The `storage/` directory is excluded
+from Git; never commit reference photos.
+
+---
+
+## Project Structure
+
+```
+app/
+  main.py                   Application entry point and health check
+  api/v1/routes/
+    enroll.py               POST /enroll
+    verify.py               POST /verify
+  core/
+    config.py               Settings loaded from .config
+    error_handlers.py       Uniform JSON error responses
+    exceptions.py           Application errors and their status codes
+    logger.py               Logging configuration
+  models/                   Request and response schemas
+  services/
+    face_service.py         Face detection and embedding (InsightFace)
+    similarity_service.py   Similarity score and threshold decision
+    storage_service.py      Reference photo storage
+  utils/
+    image_utils.py          Image validation and decoding
+docs/
+  Logic flow.png            Verify request flow
+```

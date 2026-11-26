@@ -1,5 +1,6 @@
+"""Face detection and embedding with InsightFace."""
+
 import threading
-from functools import lru_cache
 
 import numpy as np
 from insightface.app import FaceAnalysis
@@ -7,21 +8,18 @@ from insightface.app import FaceAnalysis
 from app.core.config import settings
 from app.core.exceptions import NoFaceDetectedError, MultipleFacesDetectedError
 
-# Module-level lock to ensure thread-safe model initialisation.
-# InsightFace model loading is not thread-safe; subsequent inference calls are.
 _model_lock = threading.Lock()
 _face_app: FaceAnalysis | None = None
 
 
 def get_face_app() -> FaceAnalysis:
-    """
-    Return the shared, initialised FaceAnalysis instance.
+    """Return the shared InsightFace model, loading it on first use.
 
-    Initialises once on first call (lazy singleton). Thread-safe via a module-level
-    lock held only during initialisation, not during inference.
+    Loading is guarded by a lock so concurrent first calls load the model
+    only once.
 
     Returns:
-        Prepared FaceAnalysis instance.
+        The prepared FaceAnalysis instance.
     """
     global _face_app
 
@@ -29,7 +27,6 @@ def get_face_app() -> FaceAnalysis:
         return _face_app
 
     with _model_lock:
-        # Re-check inside the lock to handle concurrent first calls.
         if _face_app is None:
             app = FaceAnalysis(
                 name=settings.INSIGHTFACE_MODEL,
@@ -42,19 +39,17 @@ def get_face_app() -> FaceAnalysis:
 
 
 def get_embedding(image: np.ndarray, source: str = "image") -> np.ndarray:
-    """
-    Detect exactly one face in the image and return its L2-normalised embedding.
+    """Detect exactly one face in an image and return its normalised embedding.
 
     Args:
-        image:  BGR numpy array of shape (H, W, 3).
-        source: Label used in exception messages to identify which image
-                failed — e.g. "reference image" or "snapshot".
+        image: BGR image array of shape (H, W, 3).
+        source: Label for the image used in error messages, e.g. "snapshot".
 
     Returns:
-        L2-normalised embedding vector of shape (512,) as float32.
+        L2-normalised face embedding.
 
     Raises:
-        NoFaceDetectedError:       If no face is found in the image.
+        NoFaceDetectedError: If no face is found.
         MultipleFacesDetectedError: If more than one face is found.
     """
     face_app = get_face_app()
@@ -70,22 +65,14 @@ def get_embedding(image: np.ndarray, source: str = "image") -> np.ndarray:
     return _l2_normalise(embedding)
 
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
 def _l2_normalise(vector: np.ndarray) -> np.ndarray:
-    """
-    L2-normalise a vector so cosine similarity reduces to a dot product.
-
-    If the vector norm is zero (degenerate case), the original vector is
-    returned unchanged to avoid a division-by-zero.
+    """Scale a vector to unit length so cosine similarity becomes a dot product.
 
     Args:
-        vector: Raw embedding array from InsightFace.
+        vector: Raw embedding vector.
 
     Returns:
-        Unit-length float32 array of the same shape.
+        Unit-length float32 vector, or the input unchanged if its norm is zero.
     """
     norm = np.linalg.norm(vector)
     if norm == 0.0:

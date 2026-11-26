@@ -1,24 +1,31 @@
+"""Request schemas for the API's form fields."""
+
 from pydantic import BaseModel, Field, field_validator
 
 
 class VerifyRequest(BaseModel):
-    """
-    Schema for the /verify endpoint.
+    """Request schema for the verify endpoint.
 
-    Note: image is handled separately as a FastAPI UploadFile in the route.
-    This schema validates the non-file fields received via multipart form.
+    Attributes:
+        student_id: University identification number of the student.
     """
-    student_id: str = Field(
-        ...,
-        min_length=1,
-        max_length=64,
-        description="Unique university identification number of the student.",
-        examples=["STU-2024-00123"],
-    )
+
+    student_id: str = Field(..., min_length=1, max_length=64)
 
     @field_validator("student_id")
     @classmethod
     def strip_whitespace(cls, v: str) -> str:
+        """Strip surrounding whitespace and reject a blank student_id.
+
+        Args:
+            v: Raw student_id value.
+
+        Returns:
+            The stripped student_id.
+
+        Raises:
+            ValueError: If student_id is empty after stripping.
+        """
         stripped = v.strip()
         if not stripped:
             raise ValueError("student_id must not be blank")
@@ -26,23 +33,28 @@ class VerifyRequest(BaseModel):
 
 
 class EnrollRequest(BaseModel):
-    """
-    Schema for the /enroll endpoint.
+    """Request schema for the enroll endpoint.
 
-    Note: image is handled separately as a FastAPI UploadFile in the route.
-    This schema validates the non-file fields received via multipart form.
+    Attributes:
+        student_id: University identification number of the student.
     """
-    student_id: str = Field(
-        ...,
-        min_length=1,
-        max_length=64,
-        description="Unique university identification number of the student.",
-        examples=["STU-2024-00123"],
-    )
+
+    student_id: str = Field( ..., min_length=1, max_length=64)
 
     @field_validator("student_id")
     @classmethod
     def strip_whitespace(cls, v: str) -> str:
+        """Strip surrounding whitespace and reject a blank student_id.
+
+        Args:
+            v: Raw student_id value.
+
+        Returns:
+            The stripped student_id.
+
+        Raises:
+            ValueError: If student_id is empty after stripping.
+        """
         stripped = v.strip()
         if not stripped:
             raise ValueError("student_id must not be blank")

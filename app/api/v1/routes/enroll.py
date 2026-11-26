@@ -1,15 +1,14 @@
-import logging
-from pathlib import Path
+"""Enrollment endpoint for storing a student's reference photo."""
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from app.core.exceptions import InvalidImageError, MultipleFacesDetectedError, NoFaceDetectedError
-from app.models.responses import EnrollResponse, ErrorResponse
+from app.core.logger import get_logger
+from app.models.responses import EnrollResponse
 from app.services import face_service, storage_service
 from app.utils.image_utils import decode_upload_to_bgr
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 router = APIRouter()
 
@@ -19,72 +18,40 @@ _CONTENT_TYPE_TO_EXTENSION = {
 }
 
 
-@router.post(
-    "/enroll",
-    response_model=EnrollResponse,
-    responses={
-        400: {"model": ErrorResponse, "description": "Invalid image"},
-        422: {"model": ErrorResponse, "description": "No face detected or multiple faces detected"},
-    },
-    summary="Enroll a student's reference photo",
-)
+@router.post("/enroll", response_model=EnrollResponse)
 async def enroll(
-    student_id: str = Form(..., description="University identification number"),
-    image: UploadFile = File(..., description="Passport photo of the student"),
+    student_id: str = Form(...),
+    image: UploadFile = File(...),
 ) -> EnrollResponse:
+    """Store a student's reference photo after checking it shows exactly one face.
+
+    Any existing reference photo for the student is replaced.
+
+    Args:
+        student_id: University identification number of the student.
+        image: Passport photo of the student, as JPEG or PNG.
+
+    Returns:
+        Confirmation that the photo was enrolled.
+
+    Raises:
+        InvalidImageError: If the upload is not a supported, decodable image.
+        NoFaceDetectedError: If no face is found in the photo.
+        MultipleFacesDetectedError: If more than one face is found in the photo.
     """
-    Enroll a student's reference photo into local storage.
+    image_bgr = await decode_upload_to_bgr(image)
 
-    Pipeline:
-        1. Decode and validate the uploaded photo.
-        2. Run face detection to confirm exactly one face is present.
-        3. Persist the image to local storage keyed by student_id.
-        4. Return confirmation.
+    await run_in_threadpool(face_service.get_embedding, image_bgr, source="enrollment image")
 
-    If a reference photo already exists for the student_id, it is
-    replaced — this handles the hall ticket photo update case.
-    """
-    # Step 1 — Decode and validate the uploaded photo
-    try:
-        image_bgr = await decode_upload_to_bgr(image)
-    except InvalidImageError as e:
-        logger.warning("Invalid image upload during enroll for student '%s': %s", student_id, e)
-        raise HTTPException(
-            status_code=400,
-            detail={"error": "INVALID_IMAGE", "detail": str(e)},
-        )
-
-    # Step 2 — Confirm exactly one face is detectable
-    try:
-        await run_in_threadpool(face_service.get_embedding, image_bgr, source="reference image")
-    except NoFaceDetectedError as e:
-        logger.warning("No face detected in enroll image for student '%s'", student_id)
-        raise HTTPException(
-            status_code=422,
-            detail={"error": "NO_FACE_DETECTED", "detail": str(e)},
-        )
-    except MultipleFacesDetectedError as e:
-        logger.warning(
-            "Multiple faces detected in enroll image for student '%s': %d faces",
-            student_id,
-            e.count,
-        )
-        raise HTTPException(
-            status_code=422,
-            detail={"error": "MULTIPLE_FACES_DETECTED", "detail": str(e)},
-        )
-
-    # Step 3 — Persist the image
     extension = _resolve_extension(image.content_type)
 
     await image.seek(0)
     contents = await image.read()
 
-    saved_path = await run_in_threadpool(storage_service.save_reference_image, student_id, contents, extension)
+    await run_in_threadpool(storage_service.save_reference_image, student_id, contents, extension)
 
-    logger.info("Enrolled reference photo for student '%s' at '%s'", student_id, saved_path)
+    logger.info("Enrolled reference photo for student '%s'", student_id)
 
-    # Step 4 — Return confirmation
     return EnrollResponse(
         enrolled=True,
         student_id=student_id,
@@ -92,15 +59,13 @@ async def enroll(
     )
 
 
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
 def _resolve_extension(content_type: str | None) -> str:
-    """
-    Map a MIME type to a file extension.
+    """Map an image MIME type to a file extension, defaulting to ".jpg".
 
-    Falls back to '.jpg' for any unrecognised type — image_utils will have
-    already rejected genuinely unsupported types before this point.
+    Args:
+        content_type: MIME type of the upload.
+
+    Returns:
+        File extension including the leading dot.
     """
     return _CONTENT_TYPE_TO_EXTENSION.get(content_type or "", ".jpg")

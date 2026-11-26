@@ -1,54 +1,43 @@
+"""Response schemas returned by the API."""
+
 from pydantic import BaseModel, Field
 
 
 class VerifyResponse(BaseModel):
-    """Response schema for the POST /verify endpoint."""
+    """Result of a verification request.
 
-    verified: bool = Field(
-        ...,
-        description="True if the student's face matches the reference image above threshold.",
-    )
-    score: float = Field(
-        ...,
-        ge=0.0,
-        le=1.0,
-        description="Cosine similarity score between the two face embeddings.",
-        examples=[0.7842],
-    )
-    student_id: str = Field(
-        ...,
-        description="Echo of the student_id from the request, for audit traceability.",
-    )
+    Attributes:
+        verified: True if the similarity score meets the threshold.
+        score: Cosine similarity between the two face embeddings, from 0.0 to 1.0.
+        student_id: The student_id from the request.
+    """
+
+    verified: bool
+    score: float = Field(..., ge=0.0, le=1.0)
+    student_id: str
 
 
 class EnrollResponse(BaseModel):
-    """Response schema for the POST /enroll endpoint."""
+    """Result of an enrollment request.
 
-    enrolled: bool = Field(
-        ...,
-        description="True if the student's reference photo was successfully stored.",
-    )
-    student_id: str = Field(
-        ...,
-        description="Echo of the student_id from the request.",
-    )
-    message: str = Field(
-        ...,
-        description="Human-readable confirmation of the enrollment outcome.",
-        examples=["Reference photo enrolled successfully for student STU-2024-00123"],
-    )
+    Attributes:
+        enrolled: True if the reference photo was stored.
+        student_id: The student_id from the request.
+        message: Human-readable confirmation.
+    """
+
+    enrolled: bool
+    student_id: str
+    message: str
 
 
 class ErrorResponse(BaseModel):
-    """Uniform error response schema for all 4xx responses."""
+    """Body of every error response.
 
-    error: str = Field(
-        ...,
-        description="Machine-readable error code.",
-        examples=["NO_FACE_DETECTED", "STUDENT_NOT_FOUND", "INVALID_IMAGE"],
-    )
-    detail: str = Field(
-        ...,
-        description="Human-readable explanation of the error.",
-        examples=["No face detected in snapshot"],
-    )
+    Attributes:
+        error: Machine-readable error code.
+        detail: Human-readable explanation of the error.
+    """
+
+    error: str
+    detail: str
