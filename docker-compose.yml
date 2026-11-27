@@ -1,0 +1,43 @@
+# Face Verification Service
+#
+#   docker compose up -d --build    build the image and start the service
+#   docker compose logs -f          follow the logs
+#   docker compose down             stop the service (reference photos are kept)
+#
+# API docs: http://localhost:8000/docs
+
+# A fixed project name keeps the photo volume's name the same, whatever the
+# checkout directory is called.
+name: face-verification-service
+
+services:
+  face-verification:
+    build:
+      context: .
+    image: face-verification-service:latest
+    restart: unless-stopped
+    ports:
+      # The API has no authentication, so publish it only on networks you
+      # trust. To accept connections from this machine only, use
+      # "127.0.0.1:${HOST_PORT:-8000}:8000".
+      - "${HOST_PORT:-8000}:8000"
+    volumes:
+      # Enrolled reference photos (PHOTO_DIR). They survive restarts and
+      # rebuilds. `docker compose down -v` deletes them.
+      - student-photos:/app/storage
+    # Settings are read from .config, which is built into the image. Environment
+    # variables with the same names override it without a rebuild, e.g.:
+    # environment:
+    #   SIMILARITY_THRESHOLD: "0.65"
+    #   DET_SIZE: "[640, 640]"
+    # To change INSIGHTFACE_MODEL, edit .config and rebuild, so the new pack is
+    # baked into the image. Overriding it here makes every new container
+    # download the pack again at startup.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  student-photos:

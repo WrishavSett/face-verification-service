@@ -1,0 +1,12 @@
+# Allowlist: only what the image needs is sent to the Docker build.
+# Everything else stays out, above all storage/ (students' reference photos),
+# .env, the Git history and local virtualenvs.
+*
+!app/
+!requirements.txt
+!.config
+
+# Re-exclude Python and test artefacts inside the allowed paths.
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
