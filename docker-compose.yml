@@ -29,10 +29,9 @@ services:
     # variables with the same names override it without a rebuild, e.g.:
     # environment:
     #   SIMILARITY_THRESHOLD: "0.65"
-    #   DET_SIZE: "[640, 640]"
-    # To change INSIGHTFACE_MODEL, edit .config and rebuild, so the new pack is
-    # baked into the image. Overriding it here makes every new container
-    # download the pack again at startup.
+    #   DET_SIZE: "[320, 320]"
+    # The face models are pinned in app/utils/model_files.py and baked into
+    # the image; changing them needs a code change and a rebuild.
     logging:
       driver: json-file
       options:

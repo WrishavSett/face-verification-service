@@ -8,9 +8,7 @@ against an enrolled reference photo and returns a verification decision.
 ## Requirements
 
 - Python 3.10 to 3.12 (the pinned `numpy` and `onnxruntime` versions do not support 3.13)
-- A C++ compiler, because `insightface` is installed from source
-  (on Windows: Microsoft C++ Build Tools)
-- Internet access on first start, to download the InsightFace model pack
+- Internet access on first start, to download the face models (about 260 MB)
 
 ---
 
@@ -42,8 +40,10 @@ directory are found:
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-On first start, InsightFace downloads the model pack (a few hundred MB) to
-`~/.insightface/models`. Later starts load it from there.
+On first start, the service downloads the face models (YuNet for detection,
+AuraFace v1 for embeddings, about 260 MB together) and their licence texts to
+`~/.face_models`. Each model is checked against a pinned SHA-256 hash before
+use. Later starts load them from there.
 
 Interactive API docs available at: `http://localhost:8000/docs`
 
@@ -126,7 +126,7 @@ Response:
 ```json
 {
   "status": "ok",
-  "model": "buffalo_l",
+  "model": "YuNet 2023mar + AuraFace v1",
   "threshold": 0.6
 }
 ```
@@ -171,9 +171,8 @@ the same names take priority over the file.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `INSIGHTFACE_MODEL` | `buffalo_l` | Model pack for detection and embedding: `buffalo_l` (most accurate), `buffalo_m`, `buffalo_s` (faster, less accurate) |
-| `DET_SIZE` | `[640, 640]` | Face detection input size. Larger values detect smaller faces but are slower |
-| `SIMILARITY_THRESHOLD` | `0.60` | Minimum score to return `verified: true` |
+| `DET_SIZE` | `[320, 320]` | Size images are scaled to fit inside, keeping their aspect ratio, before face detection. YuNet detects faces between about 10 and 300 pixels across at this scale |
+| `SIMILARITY_THRESHOLD` | `0.50` | Minimum score to return `verified: true` |
 | `PHOTO_DIR` | `storage/student_photos` | Reference photo directory, relative to the directory the service is started from |
 | `API_V1_PREFIX` | `/api/v1` | Route prefix for the API endpoints |
 | `PROJECT_NAME` | `Face Verification Service` | Service name shown in the API docs and logs |
@@ -183,7 +182,8 @@ starting.
 
 `SIMILARITY_THRESHOLD` should be tuned on real data: compare scores for pairs
 of photos of the same student and of different students, and choose a value
-that separates them.
+that separates them. The default of `0.60` was chosen for the previous model
+(InsightFace `buffalo_l`) and has not yet been calibrated for AuraFace.
 
 ---
 
@@ -210,11 +210,27 @@ app/
     logger.py               Logging configuration
   models/                   Request and response schemas
   services/
-    face_service.py         Face detection and embedding (InsightFace)
+    face_service.py         Face detection (YuNet), alignment and embedding (AuraFace)
     similarity_service.py   Similarity score and threshold decision
     storage_service.py      Reference photo storage
   utils/
     image_utils.py          Image validation and decoding
+    model_files.py          Pinned model files, their hashes and download
 docs/
   Logic flow.png            Verify request flow
+THIRD_PARTY_NOTICES.md      Licences and sources of the face models
 ```
+
+---
+
+## Models and Licences
+
+| Model | Used for | Licence |
+|-------|----------|---------|
+| [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (`2023mar`) | Face detection and five landmarks | MIT |
+| [AuraFace v1](https://huggingface.co/fal/AuraFace-v1) (`glintr100.onnx` only) | Face embeddings | Apache-2.0 |
+
+Both are pinned to a fixed revision and SHA-256 hash in
+`app/utils/model_files.py`. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+for sources and notices. Do not add the other model files from the AuraFace
+repository: they are InsightFace models for non-commercial research only.

@@ -5,6 +5,7 @@
 !app/
 !requirements.txt
 !.config
+!THIRD_PARTY_NOTICES.md
 
 # Re-exclude Python and test artefacts inside the allowed paths.
 **/__pycache__/

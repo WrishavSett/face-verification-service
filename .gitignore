@@ -11,9 +11,6 @@ venv/
 dist/
 build/
 
-# InsightFace model cache
-~/.insightface/
-
 # Student photos (never commit reference images)
 storage/
 

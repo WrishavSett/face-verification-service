@@ -1,12 +1,13 @@
 # syntax=docker/dockerfile:1
 
-# Face Verification Service: FastAPI + InsightFace (CPU), served by uvicorn.
+# Face Verification Service: FastAPI + YuNet + AuraFace (CPU), served by uvicorn.
 #
 #   docker build -t face-verification-service .
 #   docker run -p 8000:8000 -v student-photos:/app/storage face-verification-service
 #
-# The InsightFace model pack named in .config is downloaded at build time and
-# baked into the image, so the container starts without internet access.
+# The face models pinned in app/utils/model_files.py are downloaded at build
+# time, checked against their SHA-256 hashes and baked into the image, so the
+# container starts without internet access.
 
 # "3.11" tracks the latest 3.11.x patch release. Development used 3.11.2;
 # patch releases are ABI-compatible and carry security fixes.
@@ -16,15 +17,9 @@ ARG DEBIAN_RELEASE=trixie
 
 # -----------------------------------------------------------------------------
 # Stage 1: install the Python dependencies into a virtualenv.
-# insightface 0.7.3 is published only as a source distribution and compiles a
-# C++ (Cython) extension, so this stage needs a compiler. The compiler stays in
-# this stage and never reaches the final image.
+# Every dependency is installed from a prebuilt wheel, so no compiler is needed.
 # -----------------------------------------------------------------------------
 FROM python:${PYTHON_VERSION}-slim-${DEBIAN_RELEASE} AS builder
-
-RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential \
- && rm -rf /var/lib/apt/lists/*
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     VIRTUAL_ENV=/opt/venv \
@@ -38,21 +33,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 
 # -----------------------------------------------------------------------------
-# Stage 2: find out which model pack the app will load, using the app's own
-# settings loader, so the baked-in model always matches .config. Only the name
-# is passed on, so changing other settings in .config does not trigger a new
-# 275 MB model download on rebuild. An invalid .config fails the build here.
-# -----------------------------------------------------------------------------
-FROM builder AS model-name
-
-WORKDIR /src
-COPY .config ./
-COPY app/ ./app/
-RUN python -c "from app.core.config import settings; print(settings.INSIGHTFACE_MODEL)" > /model-name
-
-
-# -----------------------------------------------------------------------------
-# Stage 3: runtime image.
+# Stage 2: runtime image.
 # -----------------------------------------------------------------------------
 FROM python:${PYTHON_VERSION}-slim-${DEBIAN_RELEASE} AS runtime
 
@@ -83,18 +64,20 @@ RUN mkdir -p /app/storage/student_photos \
 
 USER app
 
-# Download the model pack to ~/.insightface/models and load it once. Loading it
-# also checks that onnxruntime, OpenCV and the compiled extension work in this
-# image. InsightFace keeps the downloaded zip, so it is deleted (~275 MB).
-COPY --from=model-name /model-name /tmp/model-name
-RUN MODEL="$(cat /tmp/model-name)" \
- && python -c "import sys; from insightface.app import FaceAnalysis; FaceAnalysis(name=sys.argv[1], providers=['CPUExecutionProvider'])" "$MODEL" \
- && rm -f "$HOME/.insightface/models/$MODEL.zip"
+# Download the models and their licence texts to ~/.face_models. Only the
+# download module is mounted here, so code changes do not trigger a new
+# ~260 MB download on rebuild; changing a pinned model does.
+RUN --mount=type=bind,source=app/utils/model_files.py,target=/tmp/model_files.py \
+    python /tmp/model_files.py "$HOME/.face_models"
 
 # Application code and settings stay owned by root, so the service cannot
 # modify them. .config must sit in the working directory, where the app reads it.
-COPY .config ./
+COPY .config THIRD_PARTY_NOTICES.md ./
 COPY app/ ./app/
+
+# Load both models once, which checks that onnxruntime and OpenCV work in this
+# image and that the settings in .config are valid.
+RUN python -c "from app.services.face_service import load_models; load_models()"
 
 EXPOSE 8000
 

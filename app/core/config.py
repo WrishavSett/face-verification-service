@@ -8,16 +8,15 @@ class Settings(BaseSettings):
     """Service settings, read from `.config` or environment variables.
 
     Attributes:
-        INSIGHTFACE_MODEL: InsightFace model pack used for detection and embedding.
-        DET_SIZE: Face detection input size as (width, height).
+        DET_SIZE: Size (width, height) that images are scaled to fit inside,
+            keeping their aspect ratio, before face detection.
         SIMILARITY_THRESHOLD: Minimum cosine similarity for a positive verification.
         PHOTO_DIR: Directory where enrolled reference photos are stored.
         API_V1_PREFIX: Route prefix for version 1 of the API.
         PROJECT_NAME: Human-readable service name, shown in the API docs and logs.
     """
 
-    INSIGHTFACE_MODEL: str = "buffalo_l"
-    DET_SIZE: tuple[int, int] = (640, 640)
+    DET_SIZE: tuple[int, int] = (320, 320)
     SIMILARITY_THRESHOLD: float = 0.60
     PHOTO_DIR: Path = Path("storage/student_photos")
     API_V1_PREFIX: str = "/api/v1"
